@@ -68,7 +68,8 @@ func knownCode(code string) string {
 		"hold_videos_at_threshold_invalid",
 		"transfer_window_timezone_invalid", "transfer_window_time_invalid", "transfer_window_bounds_invalid",
 		"retry_max_attempts_invalid", "retry_max_delay_invalid",
-		"metrics_invalid", "metrics_token_invalid", "metrics_listener_public":
+		"metrics_invalid", "metrics_token_invalid", "metrics_listener_public",
+		"amazon_login_address_invalid", "amazon_login_absent", "amazon_device_not_removed":
 		return code
 	}
 	return "operation_failed"
@@ -114,7 +115,8 @@ func ExitCode(err error) int {
 		"hold_videos_at_threshold_invalid",
 		"transfer_window_timezone_invalid", "transfer_window_time_invalid", "transfer_window_bounds_invalid",
 		"retry_max_attempts_invalid", "retry_max_delay_invalid",
-		"metrics_invalid", "metrics_token_invalid", "metrics_listener_public":
+		"metrics_invalid", "metrics_token_invalid", "metrics_listener_public",
+		"amazon_login_address_invalid", "amazon_login_absent":
 		return 2
 	}
 	return 1

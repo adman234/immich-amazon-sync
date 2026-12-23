@@ -13,6 +13,8 @@ immich-amazon-sync [--config PATH] [--account ID] [--json] COMMAND
 | `deletions plan` | Read-only manifest of assets pending deletion propagation: count, synced total, blocked reason and asset IDs. Changes nothing. |
 | `filters` | Print each account's effective eligibility policy (media types, maximum original size, RAW/archive rules, excluded tag IDs and Live Photo mode) from configuration only. Never contacts either remote or opens local state. |
 | `albums list` | Read accessible source album IDs, names and counts. |
+| `amazon login` | Prototype: sign in once in a browser and register a device that renews its own session. |
+| `amazon logout` | Remove that device from the Amazon account and forget the login. |
 | `workflow status` | Read-only persisted managed-Workflow state, contract and finite code; no remote calls. |
 | `workflow register` | Read-only capability, ownership and action plan for the owned Workflow. |
 | `workflow register --apply` | Create/adopt/verify/update only the persisted owned Workflow; `--force` re-probes after a polling notice. |

@@ -76,6 +76,30 @@ A 403 can mean missing permission rather than session expiry. A 429 requires
 waiting for the reported retry interval. Amazon credentials are browser sessions,
 not OAuth refresh tokens; this service does not automate login challenges.
 
+## Renew the Amazon session automatically (prototype)
+
+Browser cookies can stop working after about two days. `amazon login` registers
+the service as a device instead, then trades its token for a new cookie every
+12 hours, or sooner (at most hourly) when Amazon rejects the current one:
+
+```sh
+docker exec -it <container> immich-amazon-sync \
+  --config /etc/immich-amazon-sync/config.json amazon login
+```
+
+Open the printed address, sign in with the **same Amazon account**, then paste
+the address of the final page, which looks like an error. The login is saved
+only after Amazon Photos accepts it; otherwise the device is removed again. No
+restart is needed.
+
+This is unofficial. It uses the sign-in of the Audible iPhone app, so the device
+is listed as "Audible for iPhone", and Amazon can block it at any time. The
+token gives lasting access to the whole Amazon account, not only Photos. It is
+stored unencrypted, owner-readable only, as `amazon-login-*.json` in the data
+directory: treat that directory and its backups as secret. `amazon logout`
+removes the device and the file. The configured cookie remains required and is
+used when Amazon refuses the device.
+
 ## Local admin passphrase
 
 The optional dashboard uses a separate mounted file with a unique passphrase

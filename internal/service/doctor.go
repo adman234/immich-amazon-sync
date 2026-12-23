@@ -75,7 +75,7 @@ func Diagnose(ctx context.Context, cfg config.Config, id string) (DoctorReport, 
 	errs := []error{storageErr}
 	for _, account := range accounts {
 		accountCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		diagnosis, err := diagnoseAccount(accountCtx, account)
+		diagnosis, err := diagnoseAccount(accountCtx, cfg, account)
 		cancel()
 		report.Accounts = append(report.Accounts, diagnosis)
 		errs = append(errs, err)
@@ -83,7 +83,7 @@ func Diagnose(ctx context.Context, cfg config.Config, id string) (DoctorReport, 
 	return report, errors.Join(errs...)
 }
 
-func diagnoseAccount(ctx context.Context, account config.Account) (AccountDiagnosis, error) {
+func diagnoseAccount(ctx context.Context, cfg config.Config, account config.Account) (AccountDiagnosis, error) {
 	report := AccountDiagnosis{
 		Account: AccountHash(account.ID), TargetWrites: "untested", OriginalRead: "untested",
 		CaptureDate: amazon.CaptureDateCapability,
@@ -100,7 +100,7 @@ func diagnoseAccount(ctx context.Context, account config.Account) (AccountDiagno
 		report.DirectRoots.Configured, report.DirectRoots.Available = roots.Check()
 	}
 	record("direct_roots", rootsErr)
-	secrets, err := account.Secrets()
+	secrets, err := accountSecrets(ctx, cfg, account, false, nil)
 	record("credentials", err)
 	if err != nil {
 		return report, err

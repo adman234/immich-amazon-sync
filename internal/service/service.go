@@ -380,8 +380,8 @@ func engineOptions(cfg config.Config, account config.Account, state *accountStat
 	}
 }
 
-func newEngine(ctx context.Context, store *syncer.Store, cfg config.Config, account config.Account, state *accountState, logger *slog.Logger) (*syncer.Engine, [32]byte, error) {
-	secrets, err := account.Secrets()
+func newEngine(ctx context.Context, store *syncer.Store, cfg config.Config, account config.Account, state *accountState, logger *slog.Logger, rejected bool) (*syncer.Engine, [32]byte, error) {
+	secrets, err := accountSecrets(ctx, cfg, account, rejected, logger)
 	if err != nil {
 		return nil, [32]byte{}, err
 	}
@@ -463,11 +463,14 @@ func newLocalEngine(store *syncer.Store, cfg config.Config, account config.Accou
 func (s *Service) cycle(ctx context.Context, cfg config.Config, account config.Account, state *accountState, mode string) (AccountResult, error) {
 	started := time.Now()
 	result := AccountResult{Account: AccountHash(account.ID)}
-	manual := false
+	manual, rejected := false, false
 	if local, localErr := newLocalEngine(s.store, cfg, account, state, s.log); localErr == nil {
-		if status, statusErr := local.Status(ctx); statusErr == nil && status.PauseReason == "manual" {
-			result.Status = status
-			manual = true
+		if status, statusErr := local.Status(ctx); statusErr == nil {
+			rejected = status.PauseReason == "auth"
+			if status.PauseReason == "manual" {
+				result.Status = status
+				manual = true
+			}
 		}
 	}
 	var engine *syncer.Engine
@@ -476,7 +479,10 @@ func (s *Service) cycle(ctx context.Context, cfg config.Config, account config.A
 	if manual {
 		err = errors.New("account_paused")
 	} else {
-		engine, digest, err = newEngine(ctx, s.store, cfg, account, state, s.log)
+		engine, digest, err = newEngine(ctx, s.store, cfg, account, state, s.log, rejected)
+		if !rejected && Code(err) == bridge.Authentication && hasAmazonLogin(cfg, account) {
+			engine, digest, err = newEngine(ctx, s.store, cfg, account, state, s.log, true)
+		}
 	}
 	if err == nil {
 		result.Status, err = engine.Status(ctx)
