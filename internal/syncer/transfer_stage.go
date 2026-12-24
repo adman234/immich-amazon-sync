@@ -30,7 +30,16 @@ func (e *Engine) stage(ctx context.Context, j *job) (result error) {
 		e.store.staging.Unlock()
 		return errors.New("staging_quota")
 	}
-	if e.store.stageFiles >= e.opts.MaxStagingFiles || j.asset.Size > e.opts.MaxStagingBytes-e.store.stageBytes {
+	evidence := 0
+	if e.store.stageFiles >= e.opts.MaxStagingFiles {
+		e.store.staging.Unlock()
+		var err error
+		if evidence, err = e.store.uncertainStages(ctx); err != nil {
+			return err
+		}
+		e.store.staging.Lock()
+	}
+	if e.store.stageFiles-evidence >= e.opts.MaxStagingFiles || j.asset.Size > e.opts.MaxStagingBytes-e.store.stageBytes {
 		e.store.staging.Unlock()
 		return errStagingBusy
 	}

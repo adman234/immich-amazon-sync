@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -47,6 +48,17 @@ func (s *Store) cleanStaging() error {
 		s.stageFiles++
 	}
 	return nil
+}
+
+// uncertainStages counts originals kept only as evidence of an unproven upload.
+// They may stay forever, so they use the byte budget but no file slot.
+func (s *Store) uncertainStages(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM assets WHERE state='unconfirmed' AND stage_name!=''").Scan(&count)
+	if err != nil {
+		return 0, errors.New("storage_unavailable")
+	}
+	return count, nil
 }
 
 func (s *Store) removeStage(name string) error {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,5 +66,65 @@ func TestSkippedStagedVideoReleasesQuotaButUncertainUploadKeepsEvidence(t *testi
 				}
 			})
 		}
+	}
+}
+
+// Uncertain uploads keep their staged original indefinitely. They must not hold
+// the file slots that every other upload needs, including after a restart.
+func TestUncertainUploadsDoNotBlockTheQueue(t *testing.T) {
+	dir := t.TempDir()
+	s := &sourceFake{identity: "source", data: map[string]string{}}
+	var assets []bridge.Asset
+	for _, id := range []string{"a-lost", "b-lost", "c-good", "d-good", "e-good"} {
+		a := photo(id)
+		a.SHA1 = ""
+		assets, s.data[id] = append(assets, a), id[:5]
+	}
+	s.pages = map[string]bridge.Page{"": {Assets: assets}}
+	posts := map[string]int{}
+	d := &targetFake{identity: "target"}
+	d.find = func(context.Context, bridge.Content) ([]bridge.Node, error) { return nil, nil }
+	d.upload = func(_ context.Context, c bridge.Content, r io.Reader) (bridge.Node, error) {
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return bridge.Node{}, err
+		}
+		posts[string(data)]++
+		if strings.HasSuffix(string(data), "los") {
+			return bridge.Node{}, &bridge.Error{Code: bridge.Unavailable}
+		}
+		n := bridge.Node{ID: c.Name, Name: c.Name, MD5: c.MD5, Size: c.Size}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.nodes = append(d.nodes, n)
+		return n, nil
+	}
+	opts := options()
+	opts.Workers, opts.MaxStagingFiles = 1, 1
+	for range 2 {
+		store, err := syncer.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := engine(t, store, s, d, opts)
+		if err := e.Retry(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		_ = e.Once(t.Context())
+		st := status(t, e)
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if st.Confirmed != 3 || st.Unconfirmed != 2 || st.Pending != 0 {
+			t.Fatalf("uncertain uploads blocked the queue: %+v", st)
+		}
+	}
+	for data, count := range posts {
+		if count != 1 {
+			t.Fatalf("%s was posted %d times", data, count)
+		}
+	}
+	if stagingFiles(t, dir) != 2 {
+		t.Fatal("uncertain uploads lost their staging evidence")
 	}
 }
