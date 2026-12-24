@@ -15,6 +15,9 @@ immich-amazon-sync [--config PATH] [--account ID] [--json] COMMAND
 | `albums list` | Read accessible source album IDs, names and counts. |
 | `amazon login` | Prototype: sign in once in a browser and register a device that renews its own session. |
 | `amazon logout` | Remove that device from the Amazon account and forget the login. |
+| `unconfirmed list` | Read-only list of uploads Amazon never confirmed: ID, name, date, size, approximate last lookup and whether each can be resent. It prints file names. |
+| `unconfirmed recheck` | Look for all of them in Amazon again at the next sync. Never uploads. |
+| `unconfirmed resend ID...` / `--all` | Upload the named originals again at the next sync, but only if a new account-wide lookup finds no copy. Safe beside `serve`; see [ADR 0019](../adr/0019-resolving-uncertain-uploads.md). |
 | `workflow status` | Read-only persisted managed-Workflow state, contract and finite code; no remote calls. |
 | `workflow register` | Read-only capability, ownership and action plan for the owned Workflow. |
 | `workflow register --apply` | Create/adopt/verify/update only the persisted owned Workflow; `--force` re-probes after a polling notice. |

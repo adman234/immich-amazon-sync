@@ -209,6 +209,9 @@ func (e *Engine) run(ctx context.Context, full, incremental bool) error {
 		if err = e.clearUsageHold(ctx); err != nil {
 			return err
 		}
+		if err = e.recheckUncertain(ctx); err != nil {
+			return err
+		}
 	}
 	usage, err := e.usageStatus(ctx)
 	if err != nil {

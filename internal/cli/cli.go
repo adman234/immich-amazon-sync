@@ -206,6 +206,7 @@ func Execute(ctx context.Context, args []string, out, errOut io.Writer, version 
 		},
 	})
 	addAmazonCommands(root, load, out)
+	addUncertainCommands(root, load, out, func() bool { return asJSON })
 	addWorkflowCommands(root, load, out, func() string { return accountID }, func() bool { return asJSON })
 	if err := root.ExecuteContext(ctx); err != nil {
 		if errors.Is(err, versionPrinted) {

@@ -50,15 +50,15 @@ func (s *Store) cleanStaging() error {
 	return nil
 }
 
-// uncertainStages counts originals kept only as evidence of an unproven upload.
-// They may stay forever, so they use the byte budget but no file slot.
-func (s *Store) uncertainStages(ctx context.Context) (int, error) {
-	var count int
-	err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM assets WHERE state='unconfirmed' AND stage_name!=''").Scan(&count)
+// uncertainStages measures originals kept only as evidence of an unproven
+// upload. They may stay for long, so they must not use up the transfer budget.
+func (s *Store) uncertainStages(ctx context.Context) (files int, size int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(size),0) FROM assets
+		WHERE state='unconfirmed' AND stage_name!=''`).Scan(&files, &size)
 	if err != nil {
-		return 0, errors.New("storage_unavailable")
+		return 0, 0, errors.New("storage_unavailable")
 	}
-	return count, nil
+	return files, size, nil
 }
 
 func (s *Store) removeStage(name string) error {

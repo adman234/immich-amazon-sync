@@ -14,12 +14,13 @@ issue. Stop the daemon before running another CLI process on the same volume.
 | `source_scope_required` | Select explicit album IDs, or deliberately enable library mode; these scopes cannot be combined. |
 | `secret_unreadable` | Check the exact mount path and UID 10001 file readability. Recreate after atomic credential replacement. |
 | `authentication_required` | Renew the same identity's credential; preserve the queue and account binding. |
+| `identity_mismatch` | The credentials belong to a different Immich user or Amazon account than this ledger. `amazon login` refuses such an account and keeps the existing login. Use the original account, or a new account ID. |
 | `permission_denied` | Check Immich read/download scopes or Amazon account access; repeating login may not solve permission denial. |
 | `rate_limited` | Respect Retry-After/backoff; do not create a second worker instance to bypass it. |
 | `remote_unavailable` | Check container DNS/network and configured source URL. This is not deletion evidence. |
 | `remote_protocol` | Capture only finite diagnostic fields and deployed versions; pagination/schema incompatibility must not become an empty album. |
 | `content_conflict` | A filename or HTTP 409 is not content equality. The service re-queries the whole account by MD5; a zero match after a 409 stays explicit rather than becoming a backup claim. Investigate confirmed remote MD5/size/identity. |
-| `upload_unconfirmed` / unconfirmed count | Retain the state volume and staged original. Reconcile remote metadata; do not force a new upload or rename. |
+| `upload_unconfirmed` / unconfirmed count | Retain the state volume and staged original. The service looks for a copy once a day; `unconfirmed list` shows the uploads and `unconfirmed resend` sends missing ones again. |
 | `album_unconfirmed` | Album creation may have committed without a known returned ID. Preserve state; retry/restart cannot safely adopt by name or recreate it. |
 | `membership_guard` | Verify source scope/counts and snapshots. Empty or excessive removals are blocked; there is no guard override. |
 | `invalid_event` | Check UUIDv4, native type/trigger, top-level fields and 64 KiB body limit; see the event contract. |
@@ -54,6 +55,12 @@ Even a currently empty search result cannot prove noncommit: remote indexing
 may lag. The service must keep uncertainty when it cannot prove a matching
 Node. Retry is not permission to clear this state. Do not reset the database
 to make an error disappear.
+
+To resolve it, run `unconfirmed list` and look for the photos in Amazon Photos.
+A copy you upload yourself is found by the daily lookup, or at the next sync
+after `unconfirmed recheck`. `unconfirmed resend ID` uploads the original again
+if a fresh account-wide lookup finds no copy. Wait a day after the failure first,
+because a lagging Amazon index can hide a copy and cause a duplicate.
 
 The pinned SDK accepts valid empty list envelopes and rejects malformed or
 incomplete responses. An empty lookup before a first upload is no longer blocked

@@ -28,6 +28,7 @@ type fakeAmazon struct {
 	accepted string
 	renewal  int
 	photos   int
+	root     string
 }
 
 func (f *fakeAmazon) count(call string) int {
@@ -38,7 +39,7 @@ func (f *fakeAmazon) count(call string) int {
 
 func fakeLogin(t *testing.T) *fakeAmazon {
 	t.Helper()
-	f := &fakeAmazon{calls: map[string]int{}, accepted: "fresh", renewal: 200, photos: 200}
+	f := &fakeAmazon{calls: map[string]int{}, accepted: "fresh", renewal: 200, photos: 200, root: "root"}
 	original := http.DefaultTransport
 	http.DefaultTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Hostname() == "127.0.0.1" {
@@ -85,7 +86,7 @@ func fakeLogin(t *testing.T) *fakeAmazon {
 				f.calls["accepted"]++
 				status = f.photos
 			}
-			body = `{"data":[{"id":"root","isRoot":true,"kind":"FOLDER","status":"AVAILABLE","ownerId":"owner"}],"count":1}`
+			body = `{"data":[{"id":"` + f.root + `","isRoot":true,"kind":"FOLDER","status":"AVAILABLE","ownerId":"owner"}],"count":1}`
 		default:
 			t.Errorf("unexpected Amazon request: %s %s", r.Method, call)
 		}
@@ -200,7 +201,7 @@ func TestDoctorRenewsAnAgedSession(t *testing.T) {
 		{"recent", "fresh", 6 * time.Hour, 200, 0, "ok"},
 		{"aged", "stale", 13 * time.Hour, 200, 1, "ok"},
 		{"outage keeps cached cookie", "fresh", 13 * time.Hour, 503, 1, "ok"},
-		{"removed device falls back to the cookie file", "fresh", 13 * time.Hour, 400, 1, bridge.Authentication},
+		{"refusal keeps cached cookie", "fresh", 13 * time.Hour, 400, 1, "ok"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fakeLogin(t)
@@ -245,5 +246,122 @@ func TestSyncRenewsARejectedSession(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "device-token") || strings.Contains(logs.String(), "at-main") {
 		t.Fatal("logs exposed a credential")
+	}
+}
+
+func openService(t *testing.T, cfg config.Config) *service.Service {
+	t.Helper()
+	runtime, err := service.Open(cfg, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close() })
+	return runtime
+}
+
+func TestRefusedRenewalKeepsAWorkingCookieAndWaits(t *testing.T) {
+	f := fakeLogin(t)
+	f.renewal = 403
+	cfg, path := loginConfig(t)
+	saveSession(t, path, "fresh", 13*time.Hour)
+	runtime := openService(t, cfg)
+	for range 4 {
+		if _, err := runtime.Once(t.Context(), ""); err != nil {
+			t.Fatalf("a refused renewal stopped the sync: %v", err)
+		}
+	}
+	if f.count("renew") != 1 || f.count("rejected") != 0 {
+		t.Fatalf("renewals=%d rejected=%d", f.count("renew"), f.count("rejected"))
+	}
+	session, err := amazonlogin.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.RetryAt = time.Now().Add(-time.Minute)
+	if err := session.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	f.renewal = 200
+	if _, err := runtime.Once(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	session, err = amazonlogin.Load(path)
+	if err != nil || f.count("renew") != 2 || session.Refused || !session.RetryAt.IsZero() {
+		t.Fatalf("renewal did not recover: err=%v renewals=%d", err, f.count("renew"))
+	}
+}
+
+func TestDeadDeviceFallsBackToTheCookieFileAndStaysThere(t *testing.T) {
+	f := fakeLogin(t)
+	f.renewal, f.accepted = 400, "test"
+	cfg, path := loginConfig(t)
+	saveSession(t, path, "stale", 13*time.Hour)
+	runtime := openService(t, cfg)
+	for range 2 {
+		_, _ = runtime.Once(t.Context(), "")
+	}
+	rejected := f.count("rejected")
+	for range 4 {
+		if _, err := runtime.Once(t.Context(), ""); err != nil {
+			t.Fatalf("cookie file was not used: %v", err)
+		}
+	}
+	if f.count("rejected") != rejected || f.count("renew") != 1 {
+		t.Fatalf("rejected=%d renewals=%d", f.count("rejected")-rejected, f.count("renew"))
+	}
+}
+
+func TestLoginRefusesADifferentAmazonAccount(t *testing.T) {
+	f := fakeLogin(t)
+	cfg, path := loginConfig(t)
+	saveSession(t, path, "fresh", time.Minute)
+	runtime := openService(t, cfg)
+	if _, err := runtime.Once(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.root = "someone-else"
+	if saved, err := login(t, cfg, landing); saved || service.Code(err) != "identity_mismatch" {
+		t.Fatalf("saved=%t code=%s", saved, service.Code(err))
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) || f.count("deregister") != 1 {
+		t.Fatal("the existing login was not kept")
+	}
+	f.root = "root"
+	if saved, err := login(t, cfg, landing); err != nil || !saved {
+		t.Fatalf("same account: saved=%t err=%v", saved, err)
+	}
+}
+
+func TestUnconfirmedRequestsReachTheRunningService(t *testing.T) {
+	fakeLogin(t)
+	cfg, path := loginConfig(t)
+	saveSession(t, path, "fresh", time.Minute)
+	runtime := openService(t, cfg)
+	if _, err := runtime.Once(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.RequestResend(t.Context(), cfg, cfg.Accounts[0], []string{"unknown"}, false); service.Code(err) != "unconfirmed_not_found" {
+		t.Fatalf("code=%s", service.Code(err))
+	}
+	if count, err := service.RequestResend(t.Context(), cfg, cfg.Accounts[0], nil, true); err != nil || count != 0 {
+		t.Fatalf("count=%d err=%v", count, err)
+	}
+	if err := service.RequestRecheck(cfg, cfg.Accounts[0]); err != nil {
+		t.Fatal(err)
+	}
+	pending := func() int {
+		files, _ := filepath.Glob(filepath.Join(cfg.DataDir, "*unconfirmed-*"))
+		return len(files)
+	}
+	if pending() != 1 {
+		t.Fatalf("request files=%d", pending())
+	}
+	if _, err := runtime.Once(t.Context(), ""); err != nil || pending() != 0 {
+		t.Fatalf("request was not consumed: files=%d err=%v", pending(), err)
 	}
 }

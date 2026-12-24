@@ -499,6 +499,9 @@ func (s *Service) cycle(ctx context.Context, cfg config.Config, account config.A
 				err = engine.Retry(ctx)
 			}
 			if err == nil {
+				err = applyRequests(ctx, cfg, account, engine)
+			}
+			if err == nil {
 				switch mode {
 				case "step":
 					err = engine.Step(ctx)

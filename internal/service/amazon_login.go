@@ -9,8 +9,8 @@ import (
 
 	"github.com/thedavidweng/immich-amazon-sync/internal/amazon"
 	"github.com/thedavidweng/immich-amazon-sync/internal/amazonlogin"
-	"github.com/thedavidweng/immich-amazon-sync/internal/bridge"
 	"github.com/thedavidweng/immich-amazon-sync/internal/config"
+	"github.com/thedavidweng/immich-amazon-sync/internal/syncer"
 )
 
 func loginPath(cfg config.Config, account config.Account) string {
@@ -43,19 +43,38 @@ func accountSecrets(ctx context.Context, cfg config.Config, account config.Accou
 	if ctx.Err() != nil {
 		return config.Secrets{}, ctx.Err()
 	}
-	if Code(err) == bridge.Authentication {
+	if !session.Usable() {
 		return account.Secrets()
 	}
 	key, err := account.SourceKey()
 	return config.Secrets{APIKey: key, Cookie: session.Cookie}, err
 }
 
+// boundIdentity returns the Amazon account this ledger already backs up to, or
+// nothing before the first sync.
+func boundIdentity(ctx context.Context, cfg config.Config, account config.Account) (string, error) {
+	store, err := syncer.OpenReadOnly(cfg.DataDir)
+	if err != nil {
+		if Code(err) == "ledger_absent" {
+			return "", nil
+		}
+		return "", err
+	}
+	defer func() { _ = store.Close() }()
+	return store.TargetIdentity(ctx, account.ID)
+}
+
 // CompleteAmazonLogin registers the device, proves that Amazon Photos accepts
-// its cookies, and only then saves it. A failed proof removes the device. The
+// its cookies for the account already in use, and only then saves it. A failed
+// proof removes the new device and keeps any previous login. The
 // result says whether the login was saved, even when removing an old one failed.
 func CompleteAmazonLogin(ctx context.Context, cfg config.Config, account config.Account, attempt *amazonlogin.Attempt, pasted string) (bool, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
 		return false, errors.New("storage_unavailable")
+	}
+	bound, err := boundIdentity(ctx, cfg, account)
+	if err != nil {
+		return false, err
 	}
 	path := loginPath(cfg, account)
 	previous, _ := amazonlogin.Load(path)
@@ -66,7 +85,11 @@ func CompleteAmazonLogin(ctx context.Context, cfg config.Config, account config.
 	session.Region = account.AmazonRegion
 	err = session.Renew(ctx)
 	if err == nil {
-		err = probeAmazon(ctx, session)
+		var identity string
+		identity, err = probeAmazon(ctx, session)
+		if err == nil && bound != "" && identity != bound {
+			err = errors.New("identity_mismatch")
+		}
 	}
 	if err == nil {
 		err = session.Save(path)
@@ -80,13 +103,13 @@ func CompleteAmazonLogin(ctx context.Context, cfg config.Config, account config.
 	return true, nil
 }
 
-func probeAmazon(ctx context.Context, session *amazonlogin.Session) error {
+func probeAmazon(ctx context.Context, session *amazonlogin.Session) (string, error) {
 	target, err := amazon.New(session.Region, session.Cookie, 0)
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = target.Probe(ctx)
-	return err
+	capabilities, err := target.Probe(ctx)
+	return capabilities.Identity, err
 }
 
 func removeDevice(ctx context.Context, session *amazonlogin.Session) error {

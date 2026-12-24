@@ -30,16 +30,20 @@ func (e *Engine) stage(ctx context.Context, j *job) (result error) {
 		e.store.staging.Unlock()
 		return errors.New("staging_quota")
 	}
-	evidence := 0
-	if e.store.stageFiles >= e.opts.MaxStagingFiles {
+	// Evidence of uncertain uploads takes no file slot and has a byte budget of
+	// its own, as large as the transfer budget. The ledger is read only when the
+	// plain limits do not already leave room.
+	evidence, limit := 0, e.opts.MaxStagingBytes
+	if e.store.stageFiles >= e.opts.MaxStagingFiles || j.asset.Size < 0 || j.asset.Size > limit-e.store.stageBytes {
 		e.store.staging.Unlock()
-		var err error
-		if evidence, err = e.store.uncertainStages(ctx); err != nil {
+		files, size, err := e.store.uncertainStages(ctx)
+		if err != nil {
 			return err
 		}
+		evidence, limit = files, limit+min(size, limit)
 		e.store.staging.Lock()
 	}
-	if e.store.stageFiles-evidence >= e.opts.MaxStagingFiles || j.asset.Size > e.opts.MaxStagingBytes-e.store.stageBytes {
+	if e.store.stageFiles-evidence >= e.opts.MaxStagingFiles || j.asset.Size > limit-e.store.stageBytes {
 		e.store.staging.Unlock()
 		return errStagingBusy
 	}
@@ -74,7 +78,7 @@ func (e *Engine) stage(ctx context.Context, j *job) (result error) {
 	// The chunk never exceeds half the staging budget (floor 32KiB), so a
 	// quota stop abandons at most one small chunk of over-read source bytes.
 	chunk := max(32<<10, min(len(*buf), int(e.opts.MaxStagingBytes/2)))
-	n, err := io.CopyBuffer(io.MultiWriter(&quotaWriter{e: e, file: f}, m, s),
+	n, err := io.CopyBuffer(io.MultiWriter(&quotaWriter{e: e, file: f, limit: limit}, m, s),
 		&rateReader{e: e, ctx: ctx, reader: original}, (*buf)[:chunk])
 	copyBuffers.Put(buf)
 	if err != nil {
@@ -223,6 +227,7 @@ func (r *rateReader) Read(p []byte) (int, error) {
 type quotaWriter struct {
 	e       *Engine
 	file    *os.File
+	limit   int64
 	written int64
 }
 
@@ -235,7 +240,7 @@ func (w *quotaWriter) Write(p []byte) (int, error) {
 		s.staging.Unlock()
 		return 0, errors.New("staging_quota")
 	}
-	if int64(len(p)) > w.e.opts.MaxStagingBytes-s.stageBytes {
+	if int64(len(p)) > w.limit-s.stageBytes {
 		s.staging.Unlock()
 		return 0, errStagingBusy
 	}

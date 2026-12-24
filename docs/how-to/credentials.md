@@ -97,8 +97,13 @@ is listed as "Audible for iPhone", and Amazon can block it at any time. The
 token gives lasting access to the whole Amazon account, not only Photos. It is
 stored unencrypted, owner-readable only, as `amazon-login-*.json` in the data
 directory: treat that directory and its backups as secret. `amazon logout`
-removes the device and the file. The configured cookie remains required and is
-used when Amazon refuses the device.
+removes the device and the file.
+
+When Amazon refuses a renewal, the current cookie stays in use while Amazon
+Photos accepts it, and the renewal is tried again after an hour. If both fail,
+the configured cookie file is used. That file remains required, but any text will
+do if you sign in with `amazon login` before the first sync. A login for a
+different Amazon account than the one already backed up to is refused.
 
 ## Local admin passphrase
 

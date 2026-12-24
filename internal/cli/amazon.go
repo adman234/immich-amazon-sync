@@ -20,23 +20,25 @@ Amazon then shows a page that looks like an error. Copy that page's full
 address, paste it here and press Enter:
 `
 
+// singleAccount runs a command that acts on exactly one configured account.
+func singleAccount(load func() (config.Config, error), run func(*cobra.Command, config.Config, config.Account) error) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, _ []string) error {
+		cfg, err := load()
+		if err == nil && len(cfg.Accounts) != 1 {
+			err = errors.New("account_required")
+		}
+		if err != nil {
+			return operational(err)
+		}
+		return run(cmd, cfg, cfg.Accounts[0])
+	}
+}
+
 func addAmazonCommands(root *cobra.Command, load func() (config.Config, error), out io.Writer) {
 	parent := &cobra.Command{Use: "amazon", Short: "Manage the self-renewing Amazon login", RunE: func(*cobra.Command, []string) error { return &failure{"usage", 2} }}
-	single := func(run func(*cobra.Command, config.Config, config.Account) error) func(*cobra.Command, []string) error {
-		return func(cmd *cobra.Command, _ []string) error {
-			cfg, err := load()
-			if err == nil && len(cfg.Accounts) != 1 {
-				err = errors.New("account_required")
-			}
-			if err != nil {
-				return operational(err)
-			}
-			return run(cmd, cfg, cfg.Accounts[0])
-		}
-	}
 	parent.AddCommand(&cobra.Command{
 		Use: "login", Short: "Register this service as an Amazon device that renews its own session", Args: cobra.NoArgs,
-		RunE: single(func(cmd *cobra.Command, cfg config.Config, account config.Account) error {
+		RunE: singleAccount(load, func(cmd *cobra.Command, cfg config.Config, account config.Account) error {
 			attempt, err := amazonlogin.NewAttempt(account.AmazonRegion)
 			if err != nil {
 				return operational(err)
@@ -54,6 +56,11 @@ func addAmazonCommands(root *cobra.Command, load func() (config.Config, error), 
 					return outputError(printErr)
 				}
 			}
+			if service.Code(err) == "identity_mismatch" {
+				if _, printErr := fmt.Fprintln(out, "That is a different Amazon account from the one already backed up to. The login was not changed."); printErr != nil {
+					return outputError(printErr)
+				}
+			}
 			if errors.Is(err, service.ErrDeviceNotRemoved) {
 				if _, printErr := fmt.Fprintln(out, "An unused device could not be removed. Remove the older Audible for iPhone entry in your Amazon account."); printErr != nil {
 					return outputError(printErr)
@@ -67,7 +74,7 @@ func addAmazonCommands(root *cobra.Command, load func() (config.Config, error), 
 		}),
 	}, &cobra.Command{
 		Use: "logout", Short: "Remove the registered device and forget its login", Args: cobra.NoArgs,
-		RunE: single(func(cmd *cobra.Command, cfg config.Config, account config.Account) error {
+		RunE: singleAccount(load, func(cmd *cobra.Command, cfg config.Config, account config.Account) error {
 			if err := service.AmazonLogout(cmd.Context(), cfg, account); err != nil {
 				return operational(err)
 			}

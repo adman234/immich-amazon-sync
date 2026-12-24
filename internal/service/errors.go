@@ -69,7 +69,8 @@ func knownCode(code string) string {
 		"transfer_window_timezone_invalid", "transfer_window_time_invalid", "transfer_window_bounds_invalid",
 		"retry_max_attempts_invalid", "retry_max_delay_invalid",
 		"metrics_invalid", "metrics_token_invalid", "metrics_listener_public",
-		"amazon_login_address_invalid", "amazon_login_absent", "amazon_device_not_removed":
+		"amazon_login_address_invalid", "amazon_login_absent", "amazon_device_not_removed",
+		"unconfirmed_not_found":
 		return code
 	}
 	return "operation_failed"
@@ -116,7 +117,7 @@ func ExitCode(err error) int {
 		"transfer_window_timezone_invalid", "transfer_window_time_invalid", "transfer_window_bounds_invalid",
 		"retry_max_attempts_invalid", "retry_max_delay_invalid",
 		"metrics_invalid", "metrics_token_invalid", "metrics_listener_public",
-		"amazon_login_address_invalid", "amazon_login_absent":
+		"amazon_login_address_invalid", "amazon_login_absent", "unconfirmed_not_found":
 		return 2
 	}
 	return 1
