@@ -47,7 +47,7 @@ func xferSelect(ctx context.Context, e *Engine) []*job {
 	if e.videoHold.Load() {
 		videoHold = 1
 	}
-	rows, err := e.store.db.QueryContext(ctx, `SELECT id,metadata,state,stage_name,md5,sha1,size,node_id,attempts FROM assets a
+	rows, err := e.store.db.QueryContext(ctx, `SELECT id,metadata,state,stage_name,md5,sha1,size,node_id,attempts,error_code FROM assets a
 		WHERE account_id=? AND state IN ('pending','staged','deferred','unconfirmed','failed') AND next_at<=? AND `+e.attemptLimit("")+`
 		AND error_code!='source_changed' AND (state!='deferred' OR ?)
 		AND (state='unconfirmed' OR `+videoHoldSQL+`)
@@ -60,7 +60,7 @@ func xferSelect(ctx context.Context, e *Engine) []*job {
 	for rows.Next() {
 		var j job
 		var metadata string
-		if err = rows.Scan(&j.id, &metadata, &j.state, &j.stage, &j.md5, &j.sha1, &j.size, &j.node, &j.attempts); err != nil {
+		if err = rows.Scan(&j.id, &metadata, &j.state, &j.stage, &j.md5, &j.sha1, &j.size, &j.node, &j.attempts, &j.code); err != nil {
 			break
 		}
 		if err = json.Unmarshal([]byte(metadata), &j.asset); err != nil {

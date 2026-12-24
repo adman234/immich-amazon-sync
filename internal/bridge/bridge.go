@@ -225,6 +225,9 @@ type Capabilities struct {
 type Error struct {
 	Code       string
 	RetryAfter time.Duration
+	// NameTaken marks a Conflict for which a re-read proved that other content
+	// holds the requested name, so this write did not commit.
+	NameTaken bool
 }
 
 // Error messages are finite codes: external error bodies and URLs are private.

@@ -19,7 +19,7 @@ issue. Stop the daemon before running another CLI process on the same volume.
 | `rate_limited` | Respect Retry-After/backoff; do not create a second worker instance to bypass it. |
 | `remote_unavailable` | Check container DNS/network and configured source URL. This is not deletion evidence. |
 | `remote_protocol` | Capture only finite diagnostic fields and deployed versions; pagination/schema incompatibility must not become an empty album. |
-| `content_conflict` | A filename or HTTP 409 is not content equality. The service re-queries the whole account by MD5; a zero match after a 409 stays explicit rather than becoming a backup claim. Investigate confirmed remote MD5/size/identity. |
+| `content_conflict` | A filename or HTTP 409 is not content equality. The service re-queries the whole account by MD5; a zero match after a 409 stays explicit rather than becoming a backup claim. When a different photo already has the name, the upload is repeated as `name (1a2b3c4d).jpg`, so this code means the clash could not be proven. Use `unconfirmed list` and `unconfirmed resend`. |
 | `upload_unconfirmed` / unconfirmed count | Retain the state volume and staged original. The service looks for a copy once a day; `unconfirmed list` shows the uploads and `unconfirmed resend` sends missing ones again. |
 | `album_unconfirmed` | Album creation may have committed without a known returned ID. Preserve state; retry/restart cannot safely adopt by name or recreate it. |
 | `membership_guard` | Verify source scope/counts and snapshots. Empty or excessive removals are blocked; there is no guard override. |

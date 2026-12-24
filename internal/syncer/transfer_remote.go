@@ -193,6 +193,10 @@ func (e *Engine) transfer(ctx context.Context, j *job) (result error) {
 	if uncertain {
 		// An incomplete or zero match cannot prove a prior write did not commit.
 		j.state = "unconfirmed"
+		if j.code == bridge.Conflict {
+			// A later lookup must not hide why the write was refused.
+			return errors.New(bridge.Conflict)
+		}
 		return errors.New(bridge.Unconfirmed)
 	}
 	// Metadata reads above stay available outside the window; only the first
@@ -245,6 +249,15 @@ func (e *Engine) transfer(ctx context.Context, j *job) (result error) {
 		return err
 	}
 	node, uploadErr := e.target.Upload(ctx, content, &rateReader{e: e, ctx: ctx, reader: f})
+	if e.nameTaken(ctx, uploadErr, content) {
+		// The name belongs to other content, so the refused write cannot have
+		// committed. The derived name is stable and the row stays running, so a
+		// crash still reconciles by content.
+		if _, err := f.Seek(0, io.SeekStart); err == nil {
+			content.Name = alternateName(content.Name, content.MD5)
+			node, uploadErr = e.target.Upload(ctx, content, &rateReader{e: e, ctx: ctx, reader: f})
+		}
+	}
 	j.state = "unconfirmed"
 	if uploadErr != nil {
 		var rejection *bridge.Error
@@ -284,6 +297,38 @@ func (e *Engine) transfer(ctx context.Context, j *job) (result error) {
 		return errors.New(bridge.Unconfirmed)
 	}
 	return e.confirm(ctx, j)
+}
+
+// nameTaken reports whether a refused write is proven to be a name clash with
+// other content: by the target's own evidence, or by this ledger when the
+// target has not indexed a file it accepted a moment ago.
+func (e *Engine) nameTaken(ctx context.Context, err error, content bridge.Content) bool {
+	remote, ok := errors.AsType[*bridge.Error](err)
+	if !ok || remote.Code != bridge.Conflict {
+		return false
+	}
+	if remote.NameTaken {
+		return true
+	}
+	var one int
+	return e.store.db.QueryRowContext(ctx, `SELECT 1 FROM assets WHERE account_id=? AND state='confirmed'
+		AND md5!='' AND md5!=? AND lower(json_extract(metadata,'$.name'))=lower(?) LIMIT 1`,
+		e.opts.AccountID, content.MD5, content.Name).Scan(&one) == nil
+}
+
+// alternateName adds a short content digest before the extension.
+func alternateName(name, digest string) string {
+	ext := filepath.Ext(name)
+	suffix := " (" + digest[:min(8, len(digest))] + ")" + ext
+	base := strings.TrimSuffix(name, ext)
+	for len(base)+len(suffix) > 255 {
+		_, size := utf8.DecodeLastRuneInString(base)
+		if size == 0 {
+			break
+		}
+		base = base[:len(base)-size]
+	}
+	return base + suffix
 }
 
 // deferUpload persists a job as deferred without consuming a retry. The window

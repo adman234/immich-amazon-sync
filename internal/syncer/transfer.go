@@ -20,6 +20,7 @@ type job struct {
 	size     int64
 	node     string
 	attempts int
+	code     string // the error code the drain snapshot selected this job with
 	next     int64
 	read     string // "direct" or "api" once an original is opened
 	xferFrom string // the ledger state the drain snapshot selected this job in

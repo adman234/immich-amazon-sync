@@ -131,7 +131,11 @@ func (c *Client) Upload(ctx context.Context, content bridge.Content, body io.Rea
 		ContentType: content.MIME, ConflictPolicy: aphotos.ConflictFail,
 	})
 	if err != nil {
-		return bridge.Node{}, uncertainWrite(err, false)
+		mapped := uncertainWrite(err, false)
+		if remote, ok := errors.AsType[*bridge.Error](mapped); ok && remote.Code == bridge.Conflict {
+			return bridge.Node{}, &bridge.Error{Code: bridge.Conflict, NameTaken: c.nameTaken(ctx, err, content, parent)}
+		}
+		return bridge.Node{}, mapped
 	}
 	if result == nil || result.Status != aphotos.TransferConfirmed || result.NodeID == "" ||
 		result.Bytes != content.Size || !strings.EqualFold(result.MD5, content.MD5) {
@@ -154,6 +158,28 @@ func (c *Client) Upload(ctx context.Context, content bridge.Content, body io.Rea
 		return bridge.Node{}, &bridge.Error{Code: bridge.Unconfirmed}
 	}
 	return verified, nil
+}
+
+// nameTaken reports whether a file with other content demonstrably holds the
+// requested name in the parent. Anything unproven is false.
+func (c *Client) nameTaken(ctx context.Context, err error, content bridge.Content, parent string) bool {
+	holds := func(n *aphotos.Node) bool {
+		return n != nil && n.Kind == aphotos.NodeKindFile && n.Status == aphotos.NodeStatusAvailable &&
+			strings.EqualFold(n.Name, content.Name) && slices.Contains(n.Parents, parent) &&
+			n.ContentProperties != nil && validMD5(n.ContentProperties.MD5) &&
+			!strings.EqualFold(n.ContentProperties.MD5, content.MD5)
+	}
+	if conflict, ok := errors.AsType[*aphotos.ConflictError](err); ok && conflict.ConflictingNodeID != "" {
+		if n, err := c.remoteNode(ctx, conflict.ConflictingNodeID); err == nil {
+			return holds(n)
+		}
+	}
+	page, err := c.sdk.QueryNodes(ctx, aphotos.NodeQueryOptions{
+		Filter: aphotos.NewFilter().Kind(aphotos.NodeKindFile).Status(aphotos.NodeStatusAvailable).
+			NameExact(content.Name).ParentID(parent),
+		Limit: 200,
+	})
+	return err == nil && uniquePage(page) && len(page.Items) == 1 && holds(&page.Items[0])
 }
 
 // GetNode re-reads one known node against the root target and verifies its
