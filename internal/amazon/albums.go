@@ -87,8 +87,8 @@ func (c *Client) AlbumMembers(ctx context.Context, id string) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	members := []string{}
-	seen := map[string]bool{}
+	var members []string
+	var seen map[string]bool
 	total := -1
 	for offset := 0; ; {
 		page, err := c.sdk.ListChildren(ctx, id, aphotos.ChildrenOptions{Limit: 200, Offset: offset})
@@ -102,6 +102,11 @@ func (c *Client) AlbumMembers(ctx context.Context, id string) ([]string, error) 
 			return nil, &bridge.Error{Code: bridge.Unconfirmed}
 		}
 		total = page.TotalCount
+		if offset == 0 {
+			capacity := min(total, aphotos.MaxNodeOffsetWindow)
+			members = make([]string, 0, capacity)
+			seen = make(map[string]bool, capacity)
+		}
 		for _, node := range page.Items {
 			if node.ID == "" || seen[node.ID] || node.Kind != aphotos.NodeKindFile ||
 				node.Status != aphotos.NodeStatusAvailable || node.OwnerID != album.OwnerID {
