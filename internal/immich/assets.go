@@ -137,15 +137,15 @@ type metadataSearchResponse struct {
 }
 
 type metadataSearchRequest struct {
-	Page         int      `json:"page"`
-	Size         int      `json:"size"`
-	WithExif     bool     `json:"withExif"`
-	Order        string   `json:"order"`
-	WithDeleted  bool     `json:"withDeleted,omitempty"`
-	Visibility   string   `json:"visibility,omitempty"`
-	AlbumIDs     []string `json:"albumIds,omitempty"`
-	ID           string   `json:"id,omitempty"`
-	UpdatedAfter string   `json:"updatedAfter,omitempty"`
+	Page         int
+	Size         int
+	WithExif     bool
+	Order        string
+	WithDeleted  bool
+	Visibility   string
+	AlbumID      string
+	ID           string
+	UpdatedAfter string
 }
 
 func appendJSONString(dst []byte, s string) []byte {
@@ -196,14 +196,9 @@ func (r metadataSearchRequest) appendJSON(dst []byte) []byte {
 		dst = append(dst, `,"visibility":`...)
 		dst = appendJSONString(dst, r.Visibility)
 	}
-	if len(r.AlbumIDs) != 0 {
+	if r.AlbumID != "" {
 		dst = append(dst, `,"albumIds":[`...)
-		for i, id := range r.AlbumIDs {
-			if i != 0 {
-				dst = append(dst, ',')
-			}
-			dst = appendJSONString(dst, id)
-		}
+		dst = appendJSONString(dst, r.AlbumID)
 		dst = append(dst, ']')
 	}
 	if r.ID != "" {
@@ -234,7 +229,7 @@ func (c *Client) assetsPage(ctx context.Context, scope bridge.Scope, cursor, vis
 		payload.Visibility = visibility
 	}
 	if scope.AlbumID != "" {
-		payload.AlbumIDs = []string{scope.AlbumID}
+		payload.AlbumID = scope.AlbumID
 	}
 	if scope.AssetID != "" {
 		payload.ID = scope.AssetID
@@ -243,7 +238,8 @@ func (c *Client) assetsPage(ctx context.Context, scope bridge.Scope, cursor, vis
 		payload.UpdatedAfter = scope.UpdatedAfter.UTC().Format(time.RFC3339Nano)
 	}
 	var response metadataSearchResponse
-	data := payload.appendJSON(make([]byte, 0, 96))
+	var requestBody [192]byte
+	data := payload.appendJSON(requestBody[:0])
 	metadataCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	resp, err := c.requestStatusData(metadataCtx, http.MethodPost, "/search/metadata", data, http.StatusOK)
@@ -269,10 +265,19 @@ func (c *Client) assetsPage(ctx context.Context, scope bridge.Scope, cursor, vis
 		return bridge.Page{}, fmt.Errorf("%w: %w", &bridge.Error{Code: bridge.Protocol}, errDecode)
 	}
 	a := response.Assets
+	if a.Items.err != nil {
+		if ctx.Err() != nil {
+			return bridge.Page{}, ctx.Err()
+		}
+		if metadataCtx.Err() != nil {
+			return bridge.Page{}, &bridge.Error{Code: bridge.Unavailable}
+		}
+		return bridge.Page{}, a.Items.err
+	}
 	if !a.Count.present || !a.Items.present || a.Count.value != len(a.Items.values) || len(a.Items.values) > 250 || !a.NextPage.present || a.NextPage.invalid {
 		return bridge.Page{}, &bridge.Error{Code: bridge.Protocol}
 	}
-	result := bridge.Page{Assets: make([]bridge.Asset, 0, len(a.Items.values))}
+	result := bridge.Page{Assets: a.Items.values}
 	if !a.NextPage.null {
 		if a.NextPage.value != strconv.Itoa(page+1) || len(a.Items.values) == 0 {
 			return bridge.Page{}, &bridge.Error{Code: bridge.Protocol}
@@ -281,23 +286,6 @@ func (c *Client) assetsPage(ctx context.Context, scope bridge.Scope, cursor, vis
 	}
 	if page > 1 && len(a.Items.values) == 0 {
 		return bridge.Page{}, &bridge.Error{Code: bridge.Protocol}
-	}
-	var seen map[string]bool
-	if len(a.Items.values) > 1 {
-		seen = make(map[string]bool, len(a.Items.values))
-	}
-	for _, raw := range a.Items.values {
-		asset, err := raw.asset()
-		if err != nil {
-			return bridge.Page{}, err
-		}
-		if seen != nil {
-			if seen[asset.ID] {
-				return bridge.Page{}, &bridge.Error{Code: bridge.Protocol}
-			}
-			seen[asset.ID] = true
-		}
-		result.Assets = append(result.Assets, asset)
 	}
 	return result, nil
 }

@@ -182,7 +182,7 @@ func TestMetadataEnvelopeCompatibility(t *testing.T) {
 		"ignored":{"nested":[null,true,false,0.25,"x",{"escaped":"\u0026"}]},
 		"\u0061ssets":{
 			"Count":1,
-			"Items":[` + photoJSON + `],
+			"Items":[null],"Items":[` + photoJSON + `],
 			"NextPage":2,"NextPage":null,
 			"unknown":[{"nested":true},"x",-1.25e2]
 		}
@@ -199,6 +199,23 @@ func TestMetadataEnvelopeCompatibility(t *testing.T) {
 	page, err := c.Assets(t.Context(), bridge.Scope{Library: true}, "")
 	if err != nil || len(page.Assets) != 1 || page.Next != "" || page.Assets[0].ID != assetID {
 		t.Fatalf("compatible envelope: %+v %v", page, err)
+	}
+}
+
+func TestMetadataEnvelopeUnicodeCaseFold(t *testing.T) {
+	response := `{"aſſets":{"count":1,"items":[` + photoJSON + `],"nextPage":null}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/server/version" {
+			_, _ = fmt.Fprint(w, `{"major":3,"minor":3,"patch":4}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, response)
+	}))
+	defer srv.Close()
+	c, _ := immich.New(srv.URL, "secret")
+	page, err := c.Assets(t.Context(), bridge.Scope{Library: true}, "")
+	if err != nil || len(page.Assets) != 1 || page.Assets[0].ID != assetID {
+		t.Fatalf("unicode-folded envelope: %+v %v", page, err)
 	}
 }
 
