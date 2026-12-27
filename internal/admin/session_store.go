@@ -47,23 +47,38 @@ func (s *sessionStore) sweepExpired(now time.Time, digest [32]byte) {
 	}
 }
 
+func sweepWindow(table map[string]attempt, now time.Time) {
+	for address, value := range table {
+		if !value.Until.After(now) {
+			delete(table, address)
+		}
+	}
+}
+
+func admitWindow(table map[string]attempt, host string, now time.Time) bool {
+	current := table[host]
+	if current.Count >= 5 {
+		return false
+	}
+	if current.Count == 0 {
+		current.Until = now.Add(time.Minute)
+	}
+	current.Count++
+	table[host] = current
+	return true
+}
+
 // admitIssuance enforces the per-host anonymous-session rate limit. It must be
 // called with the store locked.
 func (s *sessionStore) admitIssuance(host string, now time.Time) error {
-	for h, value := range s.issuance {
-		if !value.Until.After(now) {
-			delete(s.issuance, h)
-		}
-	}
+	sweepWindow(s.issuance, now)
 	issued := s.issuance[host]
-	if issued.Count >= 5 || (issued.Count == 0 && len(s.issuance) >= 1024) {
+	if issued.Count == 0 && len(s.issuance) >= 1024 {
 		return errors.New("login_rate_limited")
 	}
-	if issued.Count == 0 {
-		issued.Until = now.Add(time.Minute)
+	if !admitWindow(s.issuance, host, now) {
+		return errors.New("login_rate_limited")
 	}
-	issued.Count++
-	s.issuance[host] = issued
 	return nil
 }
 
@@ -112,21 +127,11 @@ func (s *sessionStore) delete(key string) {
 func (s *sessionStore) admitAttempt(host string, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for address, value := range s.attempts {
-		if !value.Until.After(now) {
-			delete(s.attempts, address)
-		}
-	}
-	attempts := s.attempts[host]
-	if attempts.Count >= 5 || len(s.attempts) >= 1024 {
+	sweepWindow(s.attempts, now)
+	if len(s.attempts) >= 1024 {
 		return false
 	}
-	if attempts.Count == 0 {
-		attempts.Until = now.Add(time.Minute)
-	}
-	attempts.Count++
-	s.attempts[host] = attempts
-	return true
+	return admitWindow(s.attempts, host, now)
 }
 
 func (s *sessionStore) clearAttempts(host string) {
