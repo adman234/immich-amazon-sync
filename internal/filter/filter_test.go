@@ -1,6 +1,9 @@
 package filter_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"testing"
 
 	"github.com/thedavidweng/immich-amazon-sync/internal/bridge"
@@ -183,6 +186,33 @@ func TestPolicyFingerprintTracksEffectiveRules(t *testing.T) {
 	}
 }
 
+func TestPolicyFingerprintMatchesCanonicalNormalizedJSON(t *testing.T) {
+	for name, policy := range map[string]filter.Policy{
+		"default": {},
+		"full": {
+			MediaTypes: []string{"video", " IMAGE ", "image"}, MaxOriginalBytes: 10,
+			SkipRAW: true, IncludeArchived: new(false),
+			ExcludedTags: []string{tagID, "cccccccc-cccc-4ccc-8ccc-cccccccccccc", tagID},
+		},
+		"unordered tags": {
+			MediaTypes:   []string{"image"},
+			ExcludedTags: []string{"cccccccc-cccc-4ccc-8ccc-cccccccccccc", tagID},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			normalized := policy.Normalize()
+			data, err := json.Marshal(normalized)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(data)
+			if got, want := policy.Fingerprint(), hex.EncodeToString(sum[:]); got != want {
+				t.Fatalf("fingerprint = %q, want canonical %q", got, want)
+			}
+		})
+	}
+}
+
 func TestReasonsAreFinite(t *testing.T) {
 	for _, reason := range []string{filter.MediaType, filter.RAW, filter.TooLarge, filter.SizeUnknown,
 		filter.Archived, filter.Tag, filter.TagUnavailable} {
@@ -216,5 +246,16 @@ func TestCompanionExemptionIsLimitedToTheMediaTypeRule(t *testing.T) {
 	withTag.Tags = []bridge.Tag{{ID: tagID}}
 	if reason := tagged.ExcludeCompanion(withTag); reason != filter.Tag {
 		t.Fatalf("companion tag rule = %q", reason)
+	}
+}
+
+var benchmarkExcludeReason string
+
+func BenchmarkPolicyExclude(b *testing.B) {
+	policy := filter.Policy{SkipRAW: true}.Normalize()
+	asset := image("IMG_0001.CR2")
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		benchmarkExcludeReason = policy.Exclude(asset)
 	}
 }

@@ -22,10 +22,11 @@ func (c *Client) ReadFavorite(ctx context.Context, content bridge.Content, nodeI
 	if err != nil {
 		return false, err
 	}
-	if err := favoriteNode(n, root, content); err != nil {
+	scan, err := scanFavoriteNode(n, root, content)
+	if err != nil {
 		return false, err
 	}
-	return favoriteValue(n)
+	return favoriteValueScan(scan)
 }
 
 // SetFavorite ensures one verified, owned node carries the requested favorite
@@ -46,10 +47,11 @@ func (c *Client) SetFavorite(ctx context.Context, content bridge.Content, nodeID
 	if err != nil {
 		return err
 	}
-	if err := favoriteNode(n, root, content); err != nil {
+	scan, err := scanFavoriteNode(n, root, content)
+	if err != nil {
 		return err
 	}
-	observed, err := favoriteValue(n)
+	observed, err := favoriteValueScan(scan)
 	if err != nil {
 		return err
 	}
@@ -63,19 +65,14 @@ func (c *Client) SetFavorite(ctx context.Context, content bridge.Content, nodeID
 	if err != nil {
 		return &bridge.Error{Code: bridge.FavoriteUnconfirmed}
 	}
-	if err := favoriteNode(after, root, content); err != nil {
-		return &bridge.Error{Code: bridge.FavoriteUnconfirmed}
-	}
-	if _, field := favoritePresent(after); !field {
-		// The requested change must be visible as an explicit value; a payload
-		// without one cannot prove the write committed.
-		return &bridge.Error{Code: bridge.FavoriteUnconfirmed}
-	}
-	value, err := favoriteValue(after)
+	scan, err = scanFavoriteNode(after, root, content)
 	if err != nil {
 		return &bridge.Error{Code: bridge.FavoriteUnconfirmed}
 	}
-	if value != favorite {
+	_, field, value, ok := scan.favoriteSettings()
+	if !ok || !field || value != favorite {
+		// The requested change must be visible as an explicit value; a payload
+		// without one cannot prove the write committed.
 		return &bridge.Error{Code: bridge.FavoriteUnconfirmed}
 	}
 	return nil

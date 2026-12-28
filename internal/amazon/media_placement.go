@@ -38,6 +38,25 @@ func (c *Client) invalidateParent(parent string) {
 	c.cache.drop(parent)
 }
 
+func (c *Client) verifyParentKind(ctx context.Context, id string, root *aphotos.Node, target string) (aphotos.NodeKind, error) {
+	kind := aphotos.NodeKindFolder
+	if id != root.ID && id != target {
+		parent, err := c.remoteNode(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if parent.Status != aphotos.NodeStatusAvailable || parent.OwnerID != root.OwnerID {
+			return "", &bridge.Error{Code: bridge.Unconfirmed}
+		}
+		kind = parent.Kind
+	}
+	switch kind {
+	case aphotos.NodeKindFolder, aphotos.NodeKindVisualCollection:
+		return kind, nil
+	}
+	return "", &bridge.Error{Code: bridge.Unconfirmed}
+}
+
 // placed classifies a verified media node against its parents. target is the
 // requested destination folder (the authenticated root when empty). The root
 // and target folders were already verified by the caller; every other parent
@@ -47,35 +66,67 @@ func (c *Client) placed(ctx context.Context, media bridge.Node, n, root *aphotos
 	if target == "" {
 		target = root.ID
 	}
-	var folders, albums []string
-	seen := map[string]bool{}
-	for _, id := range n.Parents {
-		if id == "" || seen[id] {
+	node := media
+	if len(n.Parents) == 1 {
+		id := n.Parents[0]
+		if id == "" {
 			return bridge.Node{}, &bridge.Error{Code: bridge.Unconfirmed}
 		}
-		seen[id] = true
-		// The root and an explicit target were verified by destination().
-		kind := aphotos.NodeKindFolder
-		if id != root.ID && id != target {
-			parent, err := c.remoteNode(ctx, id)
-			if err != nil {
-				return bridge.Node{}, err
+		kind, err := c.verifyParentKind(ctx, id, root, target)
+		if err != nil {
+			return bridge.Node{}, err
+		}
+		switch kind {
+		case aphotos.NodeKindFolder:
+			if id == target {
+				if target != root.ID {
+					node.ParentID = target
+				}
+			} else {
+				node.ParentID = id
 			}
-			if parent.Status != aphotos.NodeStatusAvailable || parent.OwnerID != root.OwnerID {
+			return node, nil
+		case aphotos.NodeKindVisualCollection:
+			node.ParentID, node.AlbumOnly = "", true
+			return node, nil
+		default:
+			return bridge.Node{}, &bridge.Error{Code: bridge.Unconfirmed}
+		}
+	}
+	var folders, albums []string
+	var stack [8]string
+	var seen map[string]bool
+	if len(n.Parents) > len(stack) {
+		seen = make(map[string]bool, len(n.Parents))
+	}
+	for i, id := range n.Parents {
+		if id == "" {
+			return bridge.Node{}, &bridge.Error{Code: bridge.Unconfirmed}
+		}
+		if seen != nil {
+			if seen[id] {
 				return bridge.Node{}, &bridge.Error{Code: bridge.Unconfirmed}
 			}
-			kind = parent.Kind
+			seen[id] = true
+		} else {
+			for _, prior := range stack[:i] {
+				if prior == id {
+					return bridge.Node{}, &bridge.Error{Code: bridge.Unconfirmed}
+				}
+			}
+			stack[i] = id
+		}
+		kind, err := c.verifyParentKind(ctx, id, root, target)
+		if err != nil {
+			return bridge.Node{}, err
 		}
 		switch kind {
 		case aphotos.NodeKindFolder:
 			folders = append(folders, id)
 		case aphotos.NodeKindVisualCollection:
 			albums = append(albums, id)
-		default:
-			return bridge.Node{}, &bridge.Error{Code: bridge.Unconfirmed}
 		}
 	}
-	node := media
 	switch {
 	case slices.Contains(folders, target):
 		// The bridge represents the authenticated root as an empty parent.

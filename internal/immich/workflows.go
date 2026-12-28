@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/thedavidweng/immich-amazon-sync/internal/bridge"
@@ -52,7 +51,7 @@ type workflowResponse struct {
 // rather than a protocol violation. The identity and ownership comparison in
 // the manager still treats the decoded empty string as "no description".
 func (w workflowResponse) workflow() (workflow.Workflow, error) {
-	if !uuid.MatchString(w.ID) {
+	if !isUUIDv4(w.ID) {
 		return workflow.Workflow{}, &bridge.Error{Code: bridge.Protocol}
 	}
 	switch w.Trigger {
@@ -89,6 +88,14 @@ type workflowBody struct {
 	Steps       []workflowStep `json:"steps"`
 }
 
+const (
+	workflowPermissionRead uint8 = 1 << iota
+	workflowPermissionCreate
+	workflowPermissionUpdate
+	workflowPermissionDelete
+	workflowPermissionsRequired = workflowPermissionRead | workflowPermissionCreate | workflowPermissionUpdate | workflowPermissionDelete
+)
+
 func bodyOfWorkflow(w workflow.Workflow) workflowBody {
 	steps := make([]workflowStep, 0, len(w.Steps))
 	for _, step := range w.Steps {
@@ -109,8 +116,7 @@ func (w *Workflows) Capability(ctx context.Context) (workflow.Capability, error)
 		return workflow.Capability{}, err
 	}
 	capability := workflow.Capability{Version: version}
-	major, _, _ := strings.Cut(version, ".")
-	number, err := strconv.Atoi(major)
+	number, err := versionMajor(version)
 	if err != nil {
 		return workflow.Capability{}, &bridge.Error{Code: bridge.Protocol}
 	}
@@ -124,19 +130,24 @@ func (w *Workflows) Capability(ctx context.Context) (workflow.Capability, error)
 	if err := w.client.json(ctx, http.MethodGet, "/api-keys/me", nil, &key); err != nil {
 		return workflow.Capability{}, err
 	}
-	all := false
-	granted := map[string]bool{}
+	granted := uint8(0)
 	for _, permission := range key.Permissions {
-		if permission == "all" {
-			all = true
+		switch permission {
+		case "all":
+			granted |= workflowPermissionsRequired
+		case "workflow.read":
+			granted |= workflowPermissionRead
+		case "workflow.create":
+			granted |= workflowPermissionCreate
+		case "workflow.update":
+			granted |= workflowPermissionUpdate
+		case "workflow.delete":
+			granted |= workflowPermissionDelete
 		}
-		granted[permission] = true
 	}
-	for _, required := range []string{"workflow.read", "workflow.create", "workflow.update", "workflow.delete"} {
-		if !all && !granted[required] {
-			capability.Reason = workflow.ReasonPermission
-			return capability, nil
-		}
+	if granted&workflowPermissionsRequired != workflowPermissionsRequired {
+		capability.Reason = workflow.ReasonPermission
+		return capability, nil
 	}
 	var triggers []struct {
 		Trigger string   `json:"trigger"`
@@ -178,7 +189,7 @@ func (w *Workflows) List(ctx context.Context) ([]workflow.Workflow, error) {
 }
 
 func (w *Workflows) Get(ctx context.Context, id string) (workflow.Workflow, error) {
-	if !uuid.MatchString(id) {
+	if !isUUIDv4(id) {
 		return workflow.Workflow{}, &bridge.Error{Code: bridge.Protocol}
 	}
 	var response workflowResponse
@@ -209,7 +220,7 @@ func (w *Workflows) Create(ctx context.Context, spec workflow.Workflow) (workflo
 }
 
 func (w *Workflows) Update(ctx context.Context, id string, spec workflow.Workflow) (workflow.Workflow, error) {
-	if !uuid.MatchString(id) {
+	if !isUUIDv4(id) {
 		return workflow.Workflow{}, &bridge.Error{Code: bridge.Protocol}
 	}
 	var response workflowResponse
@@ -231,7 +242,7 @@ func (w *Workflows) Update(ctx context.Context, id string, spec workflow.Workflo
 }
 
 func (w *Workflows) Delete(ctx context.Context, id string) error {
-	if !uuid.MatchString(id) {
+	if !isUUIDv4(id) {
 		return &bridge.Error{Code: bridge.Protocol}
 	}
 	resp, err := w.client.requestStatus(ctx, http.MethodDelete, "/workflows/"+id, nil, http.StatusNoContent)
@@ -245,7 +256,7 @@ func (w *Workflows) Delete(ctx context.Context, id string) error {
 }
 
 func (w *Workflows) Logs(ctx context.Context, id string, limit int) ([]workflow.LogEntry, error) {
-	if !uuid.MatchString(id) || limit < 1 || limit > 100 {
+	if !isUUIDv4(id) || limit < 1 || limit > 100 {
 		return nil, &bridge.Error{Code: bridge.Protocol}
 	}
 	var response []struct {

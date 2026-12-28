@@ -78,7 +78,11 @@ func Open(dataDir string) (*Store, error) {
 			CREATE INDEX IF NOT EXISTS assets_md5_size ON assets(account_id,md5,size);
 			CREATE INDEX IF NOT EXISTS assets_node_state ON assets(account_id,node_id,state);
 			CREATE INDEX IF NOT EXISTS assets_exclusion ON assets(account_id,state,exclusion);
-			CREATE INDEX IF NOT EXISTS live_pairs_companion ON live_pairs(account_id,companion_id)`)
+			CREATE INDEX IF NOT EXISTS live_pairs_companion ON live_pairs(account_id,companion_id);
+			CREATE INDEX IF NOT EXISTS assets_dispatch_order ON assets(account_id,priority DESC,id)
+			WHERE state IN ('pending','staged','deferred','unconfirmed','failed') AND error_code!='source_changed';
+			CREATE INDEX IF NOT EXISTS assets_staged_dispatch ON assets(account_id,priority DESC,id)
+			WHERE state IN ('pending','staged','deferred','unconfirmed','failed') AND error_code!='source_changed' AND stage_name!=''`)
 	}
 	if err == nil {
 		_, err = s.db.Exec("UPDATE assets SET state='unconfirmed',error_code='upload_unconfirmed' WHERE state='running'")
@@ -141,6 +145,21 @@ func (s *Store) Ping(ctx context.Context) error {
 		return errors.New("storage_unavailable")
 	}
 	return nil
+}
+
+func (s *Store) prepare(ctx context.Context, query string) (*sql.Stmt, error) {
+	if cached, ok := s.prep.Load(query); ok {
+		return cached.(*sql.Stmt), nil
+	}
+	stmt, err := s.db.PrepareContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	if actual, loaded := s.prep.LoadOrStore(query, stmt); loaded {
+		_ = stmt.Close()
+		return actual.(*sql.Stmt), nil
+	}
+	return stmt, nil
 }
 
 func (s *Store) migrate() error {
@@ -472,8 +491,13 @@ func (s *Store) migrateP9() error {
 
 func (s *Store) Close() error {
 	var err error
+	s.prep.Range(func(key, value any) bool {
+		s.prep.Delete(key)
+		err = errors.Join(err, value.(*sql.Stmt).Close())
+		return true
+	})
 	if s.db != nil {
-		err = s.db.Close()
+		err = errors.Join(err, s.db.Close())
 	}
 	if s.lock != nil {
 		err = errors.Join(err, s.lock.Close())
